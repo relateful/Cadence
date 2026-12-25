@@ -91,9 +91,9 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 			return res, nil
 		}
 		if req.Context().Err() != nil || (req.Body != nil && req.GetBody == nil) {
-			return nil, scrub(err)
+			return nil, Scrub(err)
 		}
-		c.markProxyFailed(scrub(err))
+		c.markProxyFailed(Scrub(err))
 		if req.GetBody != nil {
 			body, berr := req.GetBody()
 			if berr != nil {
@@ -104,7 +104,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	}
 	res, err := c.direct.Do(req)
 	if err != nil && retryable(req, err) {
-		c.log.Warn("request failed on a pooled connection, retrying on a fresh one", "error", scrub(err))
+		c.log.Warn("request failed on a pooled connection, retrying on a fresh one", "error", Scrub(err))
 		c.direct.CloseIdleConnections()
 		if req.GetBody != nil {
 			body, berr := req.GetBody()
@@ -115,7 +115,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		}
 		res, err = c.direct.Do(req)
 	}
-	return res, scrub(err)
+	return res, Scrub(err)
 }
 
 func retryable(req *http.Request, err error) bool {
@@ -222,7 +222,7 @@ func SafeURL(u *url.URL) string {
 	return clean.String()
 }
 
-func scrub(err error) error {
+func Scrub(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		if parsed, perr := url.Parse(ue.URL); perr == nil {
