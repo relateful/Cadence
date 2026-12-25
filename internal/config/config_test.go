@@ -107,8 +107,26 @@ func TestDeezerARLAcceptsAList(t *testing.T) {
 		t.Fatalf("a single ARL must still work unchanged, got %q", single.DeezerARLs)
 	}
 	for _, w := range single.Warnings() {
-		if strings.HasPrefix(w, "DEEZER_ARL") {
+		if strings.Contains(w, "DEEZER_ARL") {
 			t.Fatalf("no ARL warning expected when one is set, got %q", w)
+		}
+	}
+}
+
+func TestDeezerLoginParsesPairsAndKeepsColonsInPasswords(t *testing.T) {
+	c, err := Load(env(map[string]string{"CADENCE_PASSWORD": "s3cret", "DEEZER_LOGIN": " dj@example.com:pa:ss , , nope "}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.DeezerLogins) != 1 {
+		t.Fatalf("DeezerLogins = %+v, want one valid pair", c.DeezerLogins)
+	}
+	if c.DeezerLogins[0].Email != "dj@example.com" || c.DeezerLogins[0].Password != "pa:ss" {
+		t.Fatalf("parsed login = %+v, want the colon kept in the password and no leading space", c.DeezerLogins[0])
+	}
+	for _, w := range c.Warnings() {
+		if strings.Contains(w, "DEEZER_ARL") {
+			t.Fatalf("a login alone must satisfy the playback warning, got %q", w)
 		}
 	}
 }
@@ -120,7 +138,7 @@ func TestDeezerARLOfOnlyBlanksCountsAsUnset(t *testing.T) {
 	}
 	warned := false
 	for _, w := range c.Warnings() {
-		warned = warned || strings.HasPrefix(w, "DEEZER_ARL")
+		warned = warned || strings.Contains(w, "DEEZER_ARL")
 	}
 	if !warned {
 		t.Fatal("a list of only blanks must still warn that no ARL is set")

@@ -100,7 +100,8 @@ Everything is set through environment variables. See [`.env.example`](.env.examp
 | `CADENCE_NORMALIZE` | `true` | Level every track to the same loudness, from its analysis |
 | `CADENCE_NORMALIZE_LUFS` | `-14` | Loudness target for levelling (−30 to −5) |
 | `CADENCE_STATE_FILE` | off | Where to save sessions on shutdown so a restart resumes playback where it stopped |
-| `DEEZER_ARL` | | Deezer account session for full-length streams. List several, comma-separated, and a rejected or refusing account is skipped for the next |
+| `DEEZER_ARL` | | Deezer account session for full-length streams. List several, comma-separated, and a rejected or refusing account is skipped for the next. Can also be replaced on a running node with `POST /v1/deezer/arl` |
+| `DEEZER_LOGIN` | | Deezer `email:password` (comma-separated for several). The node mints its own ARL and re-logs-in to refresh it when the account is rejected. Subject to Deezer's reCAPTCHA, which can refuse a login from a datacenter IP |
 | `DEEZER_ARL_ROTATION` | `failover` | Which listed account each stream starts with: `failover` (first working one), `round-robin` or `random`. The others stay as fallbacks |
 | `DEEZER_MASTER_KEY` | | 16-byte key for Deezer's `BF_CBC_STRIPE` stream cipher. Without it nothing plays |
 | `DEEZER_HIGH_QUALITY` | `true` | Prefer 128 kbps MP3 over 64 kbps |
@@ -251,6 +252,7 @@ Like Spotify, Cadence keeps the first ~12 seconds of upcoming tracks ready, so p
 - **Disk cache.** With `CADENCE_AUDIO_CACHE_DIR` set, a track played a second time within 7 days, in any server, is saved to disk as it plays. From then on it starts and seeks with no Deezer requests at all. Only complete downloads are kept, and the cache never grows past `CADENCE_AUDIO_CACHE_GB`. See `cadence_audio_cache_total{outcome}`, `cadence_audio_cache_bytes` and `cadence_audio_cache_files`.
 - **Seeks** of 10 seconds or more fetch from the target with one range request, or read the disk cache with none, and stay frame-accurate. `cadence_seek_total{outcome}` counts `range`, `disk` and `fallback` (a full stream, for a track whose layout cannot be proven). `cadence_cdn_range_ignored_total` counts range requests the CDN answered with the whole file.
 - **Fallback source.** `cadence_fallback_total{kind}` counts searches (`search`) and Spotify/Apple mirrors (`mirror`) that SoundCloud answered because Deezer had nothing.
+- **Deezer accounts.** `cadence_deezer_up` is `1` while a Deezer account can stream and `0` once every account is rejected (an error is logged on that transition and an info line on recovery, so a dead node is alertable instead of silent). `cadence_deezer_accounts_total{outcome}` counts `rejected`, `switched` (served by a later account), and — when `DEEZER_LOGIN` is set — `refreshed` and `refresh_failed` as the node re-logs-in to renew its ARL.
 
 ## Mixing
 

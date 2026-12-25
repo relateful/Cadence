@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,7 +18,10 @@ const (
 	RotationRandom     Rotation = "random"
 )
 
-const accountBench = 15 * time.Minute
+const (
+	accountBench    = 15 * time.Minute
+	refreshInterval = 5 * time.Minute
+)
 
 func ParseRotation(raw string) (Rotation, error) {
 	switch r := Rotation(strings.ToLower(strings.TrimSpace(raw))); r {
@@ -29,12 +33,36 @@ func ParseRotation(raw string) (Rotation, error) {
 	return "", fmt.Errorf("DEEZER_ARL_ROTATION must be %s, %s or %s, got %q", RotationFailover, RotationRoundRobin, RotationRandom, raw)
 }
 
+type Login struct {
+	Email    string
+	Password string
+}
+
 type account struct {
 	number       int
-	arl          string
+	login        *Login
+	arl          atomic.Pointer[string]
 	mu           sync.Mutex
 	session      *session
 	benchedUntil time.Time
+	lastRefresh  time.Time
+}
+
+func newARLAccount(number int, arl string) *account {
+	a := &account{number: number}
+	a.setARL(arl)
+	return a
+}
+
+func (a *account) currentARL() string {
+	if p := a.arl.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func (a *account) setARL(arl string) {
+	a.arl.Store(&arl)
 }
 
 func (a *account) String() string {
@@ -58,6 +86,7 @@ type accountPool struct {
 	next     int
 	intn     func(int) int
 	now      func() time.Time
+	down     atomic.Bool
 }
 
 func newAccountPool(arls []string, rotation Rotation) *accountPool {
@@ -68,13 +97,77 @@ func newAccountPool(arls []string, rotation Rotation) *accountPool {
 			continue
 		}
 		seen[arl] = true
-		p.accounts = append(p.accounts, &account{number: len(p.accounts) + 1, arl: arl})
+		p.accounts = append(p.accounts, newARLAccount(len(p.accounts)+1, arl))
 	}
 	return p
 }
 
+func (p *accountPool) addLogins(logins []Login) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seen := map[string]bool{}
+	max := 0
+	for _, a := range p.accounts {
+		if a.login != nil {
+			seen[a.login.Email] = true
+		}
+		if a.number > max {
+			max = a.number
+		}
+	}
+	for _, l := range logins {
+		if l.Email = strings.TrimSpace(l.Email); l.Email == "" || l.Password == "" || seen[l.Email] {
+			continue
+		}
+		seen[l.Email] = true
+		login := l
+		max++
+		p.accounts = append(p.accounts, &account{number: max, login: &login})
+	}
+}
+
+func (p *accountPool) setARLs(arls []string) (int, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var kept []*account
+	max := 0
+	for _, a := range p.accounts {
+		if a.login != nil {
+			kept = append(kept, a)
+		}
+		if a.number > max {
+			max = a.number
+		}
+	}
+	seen := map[string]bool{}
+	added := 0
+	for _, arl := range arls {
+		if arl = strings.TrimSpace(arl); arl == "" || seen[arl] {
+			continue
+		}
+		seen[arl] = true
+		max++
+		kept = append(kept, newARLAccount(max, arl))
+		added++
+	}
+	if len(kept) == 0 {
+		return 0, false
+	}
+	p.accounts = kept
+	p.next = 0
+	return added, true
+}
+
 func (p *accountPool) empty() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return len(p.accounts) == 0
+}
+
+func (p *accountPool) size() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.accounts)
 }
 
 func (p *accountPool) order() []*account {

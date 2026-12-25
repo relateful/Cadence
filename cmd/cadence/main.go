@@ -33,6 +33,14 @@ import (
 
 const shutdownGrace = 10 * time.Second
 
+func deezerLogins(cfg config.Config) []deezer.Login {
+	logins := make([]deezer.Login, len(cfg.DeezerLogins))
+	for i, l := range cfg.DeezerLogins {
+		logins[i] = deezer.Login{Email: l.Email, Password: l.Password}
+	}
+	return logins
+}
+
 func level(raw string) slog.Level {
 	switch strings.ToLower(raw) {
 	case "debug":
@@ -100,7 +108,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dz := deezer.New(clients[deezer.Name], cfg.DeezerARLs, rotation, cfg.DeezerHighQuality, log)
+	dz := deezer.New(clients[deezer.Name], cfg.DeezerARLs, deezerLogins(cfg), rotation, cfg.DeezerHighQuality, log)
 	var store *audiocache.Store
 	if cfg.AudioCacheDir != "" {
 		store, err = audiocache.Open(cfg.AudioCacheDir, int64(cfg.AudioCacheGB)<<30, log)

@@ -60,7 +60,7 @@ func newTestDeezer(t *testing.T, server *cdn, plain []byte) (*Deezer, source.Tra
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := New(client, nil, RotationFailover, true, log)
+	d := New(client, nil, nil, RotationFailover, true, log)
 	d.urls.Set(track.Identifier, mediaLink{URL: srv.URL + "/track.mp3", Format: formatMP3High})
 	return d, track
 }
