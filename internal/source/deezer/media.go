@@ -15,8 +15,9 @@ import (
 	"github.com/greed/cadence/internal/source"
 )
 
+var gwBase = "https://www.deezer.com/ajax/gw-light.php"
+
 const (
-	gwBase         = "https://www.deezer.com/ajax/gw-light.php"
 	mediaURL       = "https://media.deezer.com/v1/get_url"
 	sessionTTL     = time.Hour
 	mediaURLTTL    = 10 * time.Minute
@@ -77,7 +78,7 @@ func (d *Deezer) gw(ctx context.Context, a *account, s *session, method string, 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	setEnglish(req)
-	cookie := "arl=" + a.arl
+	cookie := "arl=" + a.currentARL()
 	if s != nil && s.sid != "" {
 		cookie += "; sid=" + s.sid
 	}
@@ -124,6 +125,18 @@ func (d *Deezer) session(ctx context.Context, a *account) (*session, error) {
 	if s := a.session; s != nil && time.Now().Before(s.expires) {
 		return s, nil
 	}
+	s, err := d.openSession(ctx, a)
+	if isRejected(err) && a.login != nil && d.refreshLocked(ctx, a) {
+		s, err = d.openSession(ctx, a)
+	}
+	if err != nil {
+		return nil, err
+	}
+	a.session = s
+	return s, nil
+}
+
+func (d *Deezer) openSession(ctx context.Context, a *account) (*session, error) {
 	var u userData
 	if err := d.gw(ctx, a, nil, "deezer.getUserData", map[string]any{}, &u); err != nil {
 		return nil, err
@@ -131,9 +144,25 @@ func (d *Deezer) session(ctx context.Context, a *account) (*session, error) {
 	if u.User.ID == 0 || u.User.Options.LicenseToken == "" {
 		return nil, source.Fail(source.SeverityFault, Name, rejectedMessage, errARLRejected)
 	}
-	s := &session{apiToken: u.CheckForm, licenseToken: u.User.Options.LicenseToken, sid: u.sid, expires: time.Now().Add(sessionTTL)}
-	a.session = s
-	return s, nil
+	return &session{apiToken: u.CheckForm, licenseToken: u.User.Options.LicenseToken, sid: u.sid, expires: time.Now().Add(sessionTTL)}, nil
+}
+
+func (d *Deezer) refreshLocked(ctx context.Context, a *account) bool {
+	if !a.lastRefresh.IsZero() && d.now().Sub(a.lastRefresh) < refreshInterval {
+		return false
+	}
+	a.lastRefresh = d.now()
+	arl, err := d.login(ctx, *a.login)
+	if err != nil {
+		metrics.DeezerAccounts.Inc("refresh_failed")
+		d.log.Warn("deezer login failed", "account", a, "error", err)
+		return false
+	}
+	a.setARL(arl)
+	a.session = nil
+	metrics.DeezerAccounts.Inc("refreshed")
+	d.log.Info("deezer arl refreshed by login", "account", a)
+	return true
 }
 
 type songData struct {
@@ -193,6 +222,9 @@ func firstAccount[T any](ctx context.Context, d *Deezer, fetch func(*account) (T
 			if i > 0 {
 				metrics.DeezerAccounts.Inc("switched")
 			}
+			if d.accounts.down.CompareAndSwap(true, false) {
+				d.log.Info("deezer recovered, serving again", "account", a)
+			}
 			return u, nil
 		}
 		if ctx.Err() != nil {
@@ -201,13 +233,19 @@ func firstAccount[T any](ctx context.Context, d *Deezer, fetch func(*account) (T
 		if isRejected(err) {
 			metrics.DeezerAccounts.Inc("rejected")
 			if d.accounts.bench(a) {
-				d.log.Error("deezer account rejected, benched", "account", a, "accounts", len(d.accounts.accounts), "for", accountBench)
+				d.log.Error("deezer account rejected, benched", "account", a, "accounts", d.accounts.size(), "for", accountBench)
 			}
 			continue
 		}
 		if !isSuspicious(err) {
 			break
 		}
+	}
+	if err == nil {
+		err = source.Fail(source.SeverityFault, Name, "no deezer account available", ErrNoARL)
+	}
+	if isRejected(err) && d.accounts.down.CompareAndSwap(false, true) {
+		d.log.Error("deezer is down: every account was rejected")
 	}
 	return zero, err
 }

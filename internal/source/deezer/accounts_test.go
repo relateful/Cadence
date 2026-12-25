@@ -110,7 +110,7 @@ func TestBenchedAccountsSitOutUntilTheBenchExpires(t *testing.T) {
 }
 
 func testDeezer(arls []string, rotation Rotation) *Deezer {
-	return New(nil, arls, rotation, true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return New(nil, arls, nil, rotation, true, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func rejected() error {
@@ -122,7 +122,7 @@ func TestFirstAccountSkipsARejectedAccountAndBenchesIt(t *testing.T) {
 	var tried []int
 	u, err := firstAccount(context.Background(), d, func(a *account) (mediaLink, error) {
 		tried = append(tried, a.number)
-		if a.arl == "dead" {
+		if a.currentARL() == "dead" {
 			return mediaLink{}, rejected()
 		}
 		return mediaLink{URL: "ok"}, nil
@@ -141,7 +141,7 @@ func TestFirstAccountSkipsARejectedAccountAndBenchesIt(t *testing.T) {
 func TestFirstAccountTriesAnotherAccountWhenATrackIsRefused(t *testing.T) {
 	d := testDeezer([]string{"free", "premium"}, RotationFailover)
 	u, err := firstAccount(context.Background(), d, func(a *account) (mediaLink, error) {
-		if a.arl == "free" {
+		if a.currentARL() == "free" {
 			return mediaLink{}, source.Fail(source.SeveritySuspicious, Name, "media refused", errors.New("2002"))
 		}
 		return mediaLink{URL: "ok"}, nil
@@ -174,10 +174,37 @@ func TestFirstAccountReturnsTheRejectionWhenEveryAccountFails(t *testing.T) {
 	}
 }
 
+func TestHealthReportsDownOnlyWhenEveryAccountFailsAndRecovers(t *testing.T) {
+	d := testDeezer([]string{"a", "b"}, RotationFailover)
+	if !d.Up() {
+		t.Fatal("a fresh pool must report up")
+	}
+	if _, err := firstAccount(context.Background(), d, func(*account) (mediaLink, error) { return mediaLink{}, rejected() }); !isRejected(err) {
+		t.Fatalf("err = %v, want the rejection", err)
+	}
+	if d.Up() || !d.accounts.down.Load() {
+		t.Fatal("after every account was rejected the node must report down (the never-benched last account must not hide it)")
+	}
+	if _, err := firstAccount(context.Background(), d, func(*account) (mediaLink, error) { return mediaLink{URL: "ok"}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !d.Up() || d.accounts.down.Load() {
+		t.Fatal("a successful stream must clear the down state")
+	}
+}
+
+func TestFirstAccountFailsLoudlyWhenThePoolIsEmpty(t *testing.T) {
+	d := testDeezer(nil, RotationFailover)
+	_, err := firstAccount(context.Background(), d, func(*account) (mediaLink, error) { return mediaLink{URL: "ok"}, nil })
+	if err == nil {
+		t.Fatal("an empty pool must return an error, not a zero stream with no error that would be cached")
+	}
+}
+
 func TestAnAccountNeverPrintsItsARL(t *testing.T) {
 	p := newAccountPool([]string{"secret-arl-value"}, RotationFailover)
 	a := p.accounts[0]
-	for _, s := range []string{fmt.Sprint(a), fmt.Sprintf("%v", a), fmt.Sprintf("%+v", a), fmt.Sprintf("%s", a)} {
+	for _, s := range []string{fmt.Sprint(a), fmt.Sprintf("%v", a), fmt.Sprintf("%+v", a), a.String()} {
 		if strings.Contains(s, "secret") {
 			t.Fatalf("formatted account leaked its ARL: %q", s)
 		}
@@ -192,7 +219,7 @@ func TestAnAccountNeverPrintsItsARL(t *testing.T) {
 func TestFirstAccountMovesOnWhenAnAccountIsRateLimited(t *testing.T) {
 	d := testDeezer([]string{"limited", "spare"}, RotationFailover)
 	u, err := firstAccount(context.Background(), d, func(a *account) (mediaLink, error) {
-		if a.arl == "limited" {
+		if a.currentARL() == "limited" {
 			return mediaLink{}, &httpx.StatusError{Status: 429}
 		}
 		return mediaLink{URL: "ok"}, nil

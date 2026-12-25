@@ -124,6 +124,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/stats", s.auth(s.stats))
 	mux.HandleFunc("GET /v1/clock", s.auth(s.clock))
 	mux.HandleFunc("GET /metrics", s.auth(s.metrics))
+	mux.HandleFunc("POST /v1/deezer/arl", s.auth(s.setDeezerARLs))
 	mux.HandleFunc("GET /v1/loadtracks", s.auth(s.loadTracks))
 	mux.HandleFunc("GET /v1/decodetrack", s.auth(s.decodeTrack))
 	mux.HandleFunc("POST /v1/decodetracks", s.auth(s.decodeTracks))
@@ -200,14 +201,51 @@ func (s *Server) clock(w http.ResponseWriter, r *http.Request) {
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	players, playing := s.counts()
 	st := s.offline.Stats()
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	metrics.Write(w, []metrics.Gauge{
+	gauges := []metrics.Gauge{
 		{Name: "cadence_players", Help: "Players held.", Value: float64(players)},
 		{Name: "cadence_playing_players", Help: "Players currently sending audio.", Value: float64(playing)},
 		{Name: "cadence_sessions", Help: "Client sessions.", Value: float64(len(s.sessions.Sessions()))},
 		{Name: "cadence_analysis_queued", Help: "Offline analyses waiting.", Value: float64(st.Queued)},
 		{Name: "cadence_analysis_dropped_total", Help: "Offline analyses dropped because the queue was full.", Value: float64(st.Dropped)},
-	})
+	}
+	if up, ok := s.resolver.Audio().(interface{ Up() bool }); ok {
+		gauges = append(gauges, metrics.Gauge{Name: "cadence_deezer_up", Help: "1 when a Deezer account can stream, 0 when every account is rejected.", Value: boolGauge(up.Up())})
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	metrics.Write(w, gauges)
+}
+
+func boolGauge(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (s *Server) setDeezerARLs(w http.ResponseWriter, r *http.Request) {
+	setter, ok := s.resolver.Audio().(interface{ SetARLs([]string) (int, bool) })
+	if !ok {
+		fail(w, r, http.StatusNotImplemented, "the audio source does not accept ARLs at runtime")
+		return
+	}
+	var body struct {
+		ARLs []string `json:"arls"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(body.ARLs) == 0 {
+		fail(w, r, http.StatusBadRequest, "arls must list at least one ARL")
+		return
+	}
+	n, applied := setter.SetARLs(body.ARLs)
+	if !applied {
+		fail(w, r, http.StatusBadRequest, "refusing to leave the node with no Deezer account")
+		return
+	}
+	s.log.Info("deezer arls replaced at runtime", "accounts", n)
+	writeJSON(w, http.StatusOK, map[string]int{"accounts": n})
 }
 
 func (s *Server) loadTracks(w http.ResponseWriter, r *http.Request) {

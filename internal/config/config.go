@@ -30,6 +30,7 @@ type Config struct {
 	NormalizeLufs     int
 	StateFile         string
 	DeezerARLs        []string
+	DeezerLogins      []DeezerLogin
 	CachePeers        []string
 	CacheSecret       string
 	DeezerRotation    string
@@ -47,6 +48,11 @@ type Config struct {
 	SoundCloudProxy   string
 	LocalDir          string
 	HTTPHosts         []string
+}
+
+type DeezerLogin struct {
+	Email    string
+	Password string
 }
 
 type Lookup func(string) (string, bool)
@@ -150,10 +156,23 @@ func Load(get Lookup) (Config, error) {
 	c.NormalizeLufs = max(-30, min(-5, c.NormalizeLufs))
 	c.SearchOrder = list(get, "CADENCE_SEARCH_ORDER", "applemusic,spotify,deezer")
 	c.DeezerARLs = list(get, "DEEZER_ARL", "")
+	c.DeezerLogins = parseLogins(list(get, "DEEZER_LOGIN", ""))
 	c.CachePeers = list(get, "CADENCE_CACHE_PEERS", "")
 	c.CacheSecret = str(get, "CADENCE_CACHE_SECRET", "")
 	c.HTTPHosts = list(get, "CADENCE_HTTP_HOSTS", "")
 	return c, nil
+}
+
+func parseLogins(items []string) []DeezerLogin {
+	var out []DeezerLogin
+	for _, it := range items {
+		email, pass, ok := strings.Cut(it, ":")
+		if email = strings.TrimSpace(email); !ok || email == "" || pass == "" {
+			continue
+		}
+		out = append(out, DeezerLogin{Email: email, Password: pass})
+	}
+	return out
 }
 
 func list(get Lookup, key, fallback string) []string {
@@ -172,8 +191,8 @@ func FromEnv() (Config, error) {
 
 func (c Config) Warnings() []string {
 	var out []string
-	if len(c.DeezerARLs) == 0 {
-		out = append(out, "DEEZER_ARL is not set: search works, full-length playback does not")
+	if len(c.DeezerARLs) == 0 && len(c.DeezerLogins) == 0 {
+		out = append(out, "neither DEEZER_ARL nor DEEZER_LOGIN is set: search works, full-length playback does not")
 	}
 	if c.DeezerMasterKey == "" {
 		out = append(out, "DEEZER_MASTER_KEY is not set: Deezer streams cannot be decrypted, so nothing will play")

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -185,6 +186,15 @@ func (c *Client) read(req *http.Request) ([]byte, error) {
 		return nil, &StatusError{Status: res.StatusCode, URL: SafeURL(req.URL), Body: snippet}
 	}
 	return body, nil
+}
+
+func (c *Client) Jar() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	tr := c.direct.Transport
+	if c.proxy.usable(time.Now()) {
+		tr = c.viaPx.Transport
+	}
+	return &http.Client{Transport: tr, Jar: jar, Timeout: requestTimeout}
 }
 
 func (c *Client) Stream(ctx context.Context, req *http.Request) (*http.Response, error) {

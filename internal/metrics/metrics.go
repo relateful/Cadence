@@ -99,7 +99,7 @@ func Write(w io.Writer, gauges []Gauge) {
 	labeled(w, "cadence_host_total", "DJ voice transitions: played, dropped or refused.", "outcome", &Host)
 	labeled(w, "cadence_recommendations_total", "Recommendation lists by where they came from.", "source", &Recommendations)
 	labeled(w, "cadence_peer_cache_total", "Cross-region peer cache outcomes.", "outcome", &PeerCache)
-	labeled(w, "cadence_deezer_accounts_total", "Deezer accounts rejected, and streams served by a later account.", "outcome", &DeezerAccounts)
+	labeled(w, "cadence_deezer_accounts_total", "Deezer account outcomes: rejected, refreshed by login, refresh_failed, and switched (a stream served by a later account).", "outcome", &DeezerAccounts)
 }
 
 func labeled(w io.Writer, name, help, label string, l *Labeled) {

@@ -65,17 +65,20 @@ type Deezer struct {
 	flights  headStore
 	disk     *diskCache
 	layouts  *cache.LRU[string, mp3Layout]
+	now      func() time.Time
 	log      *slog.Logger
 }
 
-func New(client *httpx.Client, arls []string, rotation Rotation, highQuality bool, log *slog.Logger) *Deezer {
+func New(client *httpx.Client, arls []string, logins []Login, rotation Rotation, highQuality bool, log *slog.Logger) *Deezer {
 	formats := []mediaFormat{{streamCipher, formatMP3High}, {streamCipher, formatMP3Low}}
 	if !highQuality {
 		formats = formats[1:]
 	}
+	pool := newAccountPool(arls, rotation)
+	pool.addLogins(logins)
 	return &Deezer{
 		http:     client,
-		accounts: newAccountPool(arls, rotation),
+		accounts: pool,
 		formats:  formats,
 		urls:     cache.New[string, mediaLink](50_000, mediaURLTTL),
 		isrc:     cache.New[string, source.Track](200_000, isrcCacheTTL),
@@ -83,12 +86,25 @@ func New(client *httpx.Client, arls []string, rotation Rotation, highQuality boo
 		heads:    cache.New[string, *head](headEntries, headTTL),
 		flights:  headStore{inflight: map[string]*headFlight{}},
 		layouts:  newLayoutCache(),
+		now:      time.Now,
 		log:      log.With("source", Name),
 	}
 }
 
 func (d *Deezer) Name() string {
 	return Name
+}
+
+func (d *Deezer) SetARLs(arls []string) (int, bool) {
+	n, ok := d.accounts.setARLs(arls)
+	if ok {
+		d.accounts.down.Store(false)
+	}
+	return n, ok
+}
+
+func (d *Deezer) Up() bool {
+	return !d.accounts.empty() && !d.accounts.down.Load()
 }
 
 func (d *Deezer) SearchPrefix() string {
